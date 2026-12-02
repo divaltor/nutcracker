@@ -7,7 +7,6 @@ final class ClipboardMonitor {
     private(set) var cleanCount = 0
     
     private var lastChangeCount: Int = 0
-    private var lastWrittenString: String?
     private var monitorTask: Task<Void, Never>?
     private let logger = Logger(subsystem: "dev.sweet.diva.nutcracker", category: "ClipboardMonitor")
     
@@ -50,31 +49,31 @@ final class ClipboardMonitor {
         lastChangeCount = currentCount
         
         guard isEnabled else { return }
-        
-        guard let string = pasteboard.string(forType: .string) else { return }
-        
-        // Skip if this is our own write
-        if string == lastWrittenString {
-            lastWrittenString = nil
-            return
-        }
-        
-        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        
         guard let rules = filterListStore?.rules, !rules.isEmpty else { return }
-        
-        let cleaner = URLCleaner(rules: rules)
-        guard let cleaned = cleaner.clean(trimmed) else { return }
-        
-        // Write cleaned URL back to clipboard
-        lastWrittenString = cleaned
+
+        cleanClipboard(pasteboard, using: URLCleaner(rules: rules))
+    }
+
+    func cleanClipboard(_ pasteboard: NSPasteboard, using cleaner: URLCleaner) {
+        let string = pasteboard.string(forType: .string)
+        let html = pasteboard.string(forType: .html)
+        let cleaned = string.flatMap { cleaner.clean($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let cleanedHTML = html.flatMap { cleaner.cleanHTML($0) }
+        guard let cleanedURL = cleaned ?? cleanedHTML?.lastCleanedURL else { return }
+
         pasteboard.clearContents()
-        pasteboard.setString(cleaned, forType: .string)
+        if let text = cleaned ?? string {
+            pasteboard.setString(text, forType: .string)
+        }
+        if let html = cleanedHTML?.html ?? html {
+            pasteboard.setString(html, forType: .html)
+        }
+        // The change count, not the text, identifies our own write: a new copy
+        // can have identical plain text but different HTML tracking parameters.
         lastChangeCount = pasteboard.changeCount
-        
-        lastCleanedURL = cleaned
+
+        lastCleanedURL = cleanedURL
         cleanCount += 1
-        logger.info("Cleaned URL: \(trimmed) -> \(cleaned)")
+        logger.info("Cleaned clipboard URL: \(cleanedURL)")
     }
 }
